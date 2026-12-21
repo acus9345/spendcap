@@ -315,7 +315,7 @@ describe("pricing", () => {
 
   it("finds dated names and Gemini's prefix, but never guesses a nearby model", () => {
     assert.equal(priceFor("gpt-4o-2024-08-06"), PRICES["gpt-4o-2024-08-06"]);
-    assert.equal(priceFor("gpt-5-2026-01-01"), PRICES["gpt-5"]);
+    assert.equal(priceFor("gpt-5.5-2026-04-23"), PRICES["gpt-5.5"]);
     assert.equal(priceFor("claude-opus-5-20260401"), PRICES["claude-opus-5"]);
     assert.equal(priceFor("models/gemini-2.5-flash"), PRICES["gemini-2.5-flash"]);
     assert.equal(priceFor("gemini-2.5-flash-latest"), PRICES["gemini-2.5-flash"]);
@@ -326,7 +326,7 @@ describe("pricing", () => {
   it("lets custom prices win", () => {
     assert.equal(priceFor("gpt-5", { "gpt-5": PRICE }), PRICE);
     assert.equal(priceFor("my-deployment", () => PRICE), PRICE);
-    assert.equal(priceFor("gpt-5", () => undefined), PRICES["gpt-5"]);
+    assert.equal(priceFor("gpt-5.5", () => undefined), PRICES["gpt-5.5"]);
   });
 
   it("switches to the higher rate for big requests", () => {

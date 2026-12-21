@@ -5,9 +5,7 @@ const PROVIDERS = ["openai", "anthropic", "google"];
 const SKIP = /image|embedding|tts|live|realtime|lyria|gemma|deep-research|translate|computer-use/;
 
 // models.dev differs from the provider's own price list here. The provider wins.
-const OVERRIDES = {
-  "claude-sonnet-5-5": { cacheRead: 0.2 },
-};
+const OVERRIDES = {};
 
 const response = await fetch("https://models.dev/api.json");
 if (!response.ok) throw new Error(`models.dev returned ${response.status}`);
