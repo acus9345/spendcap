@@ -3,6 +3,8 @@ type Params = Record<string, any>;
 export interface Adapter {
     provider: "openai" | "anthropic" | "gemini";
     maxOutput(params: Params): number | undefined;
+    /** How many answers the request asks for. Default 1. */
+    choices?(params: Params): number | undefined;
     /** Usage in a finished response. */
     usage(response: any): Partial<Usage> | undefined;
     /** Usage in one stream event. Later events overwrite earlier ones field by field. */

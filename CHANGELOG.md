@@ -4,6 +4,15 @@ All notable changes to this project are documented here. This project follows [S
 
 ## [Unreleased]
 
+### Fixed
+
+- An OpenAI stream that ends before its usage arrives, because the reader stops early or the connection drops, keeps its hold as the charge. It was charged nothing.
+- `n` on OpenAI chat requests and `candidateCount` on Gemini requests count in the estimate.
+- `client.withOptions()` on a wrapped client returns a client under the same cap.
+- `NaN` can't switch a limit off anymore: a `NaN` limit is rejected by `createSpendCap()`, an estimate that isn't a number throws, and a commit with broken usage keeps the hold.
+- `messages.stream()` gives the hold back when the request is refused before the response starts, for example with a 429.
+- If the store fails halfway through a hold, the part already added is taken back.
+
 ### Changed
 
 - Price table refreshed from models.dev as of 2026-12-21.

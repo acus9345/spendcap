@@ -34,6 +34,7 @@ function geminiUsage(usage) {
 const openaiChat = {
     provider: "openai",
     maxOutput: (params) => params.max_completion_tokens ?? params.max_tokens,
+    choices: (params) => params.n,
     usage: (response) => openaiUsage(response?.usage),
     event: (event) => openaiUsage(event?.usage),
     // Without this, a chat stream never reports usage.
@@ -54,6 +55,7 @@ const anthropic = {
 const gemini = {
     provider: "gemini",
     maxOutput: (params) => params.config?.maxOutputTokens,
+    choices: (params) => params.config?.candidateCount,
     usage: (response) => geminiUsage(response?.usageMetadata),
     event: (event) => geminiUsage(event?.usageMetadata),
 };

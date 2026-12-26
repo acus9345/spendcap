@@ -181,6 +181,10 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
   const { limits, pricing, onUnknownModel = "throw", defaultOutputTokens = 1024, onSpend, now = Date.now } = options;
   const store = options.store ?? memoryStore();
   let runs = 0;
+  for (const [name, budget] of Object.entries(limits)) {
+    // A total is never above NaN, so a bad limit would let everything through.
+    if (budget !== undefined && (typeof budget !== "number" || Number.isNaN(budget))) throw new TypeError(`The ${name} limit must be a number, got ${String(budget)}`);
+  }
 
   function slots(scope: Scope): Slot[] {
     const day = new Date(now()).toISOString().slice(0, 10);
@@ -204,7 +208,13 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
     const list = slots(scope);
     const held: Slot[] = [];
     for (const slot of list) {
-      const total = await store.add(slot.key, amount, slot.ttl);
+      let total: number;
+      try {
+        total = await store.add(slot.key, amount, slot.ttl);
+      } catch (error) {
+        await adjust(held, -amount).catch(noop);
+        throw error;
+      }
       held.push(slot);
       if (total > slot.budget) {
         await adjust(held, -amount);
@@ -227,6 +237,7 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
       output: request.maxOutputTokens ?? defaultOutputTokens,
     };
     const amount = price ? costOf(price, usage) : 0;
+    if (Number.isNaN(amount)) throw new TypeError(`Can't work out the cost of ${request.model}: a token count or price isn't a number`);
     const held = await hold(amount, scope);
     let settled = false;
     const report = (cost: number, used: Usage | undefined) => onSpend?.({ provider, model: request.model, scope, cost, usage: used, estimated: used === undefined });
@@ -235,7 +246,9 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
       async commit(used) {
         if (settled) return 0;
         settled = true;
-        const cost = used && price ? costOf(price, used) : used ? 0 : amount;
+        let cost = used && price ? costOf(price, used) : used ? 0 : amount;
+        // Adding NaN to a total would switch its limit off for good. Broken usage counts as no usage.
+        if (Number.isNaN(cost)) [cost, used] = [amount, undefined];
         if (cost !== amount) await adjust(held, cost - amount);
         report(cost, used);
         return cost;
@@ -251,8 +264,9 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
   function request(adapter: Adapter, params: Record<string, any>): ReserveRequest {
     const { model } = params;
     if (typeof model !== "string") throw new TypeError("spendcap needs a model name on every request");
-    const maxOutputTokens = adapter.maxOutput(params);
-    return { model, input: params, ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }) };
+    // Each choice can use the whole maximum.
+    const maxOutputTokens = (adapter.maxOutput(params) ?? defaultOutputTokens) * (adapter.choices?.(params) ?? 1);
+    return { model, input: params, maxOutputTokens };
   }
 
   /** Follows a stream as the caller reads it, then settles on what it reported. */
@@ -269,7 +283,10 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
               try {
                 const step = await inner.next();
                 if (step.done) await finish();
-                else seen = { ...seen, ...adapter.event(step.value) };
+                else {
+                  const usage = adapter.event(step.value);
+                  if (usage) seen = { ...seen, ...usage };
+                }
                 return step;
               } catch (error) {
                 await finish();
@@ -313,8 +330,11 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
         const usage = adapter.usage(message);
         void held.commit(usage ? complete(usage) : undefined);
       };
+      let connected = false;
+      stream.on("connect", () => (connected = true));
       stream.on("finalMessage", settle);
-      stream.on("error", () => settle());
+      // An error before the response starts, such as a 429, wasn't billed.
+      stream.on("error", (error: any) => (!connected && error?.status >= 400 ? void held.release() : settle()));
       stream.on("abort", () => settle());
       return stream;
     });
@@ -355,6 +375,8 @@ export function createSpendCap(options: SpendCapOptions): SpendCap {
         const value = Reflect.get(object, key);
         if (typeof value === "function") {
           const call = value.bind(object);
+          // It returns a new client, which would otherwise not be under the cap.
+          if (next === "withOptions") return (...args: any[]) => wrapAt(call(...args), "", scope);
           const route = ROUTES[next];
           if (route) return (...args: any[]) => guarded(route, call, args, scope);
           const stream = HELPERS[next];

@@ -139,6 +139,42 @@ describe("streams", () => {
     near((await cap.spent({ user: "a" })).user, (1000 * 10 + 1000 * 1 + 1 * 20) / 1e6);
   });
 
+  it("keeps the hold when an OpenAI stream ends before its usage", async () => {
+    const chunks = (fail: boolean) =>
+      (async function* () {
+        yield { choices: [{ delta: { content: "hi" } }], usage: null };
+        if (fail) throw new Error("connection lost");
+        yield { choices: [{ delta: { content: "hi" } }], usage: null };
+      })();
+    for (const fail of [false, true]) {
+      const events: SpendEvent[] = [];
+      const cap = createSpendCap({ limits: { user: 10 }, pricing, onSpend: (event) => events.push(event) });
+      const fake = { chat: { completions: { create: async (_params: any) => chunks(fail) } } };
+      const stream = await cap.wrap(fake, { user: "a" }).chat.completions.create({ model: "test", messages: [], stream: true, max_tokens: 1000 });
+      const read = async () => {
+        for await (const _ of stream) if (!fail) break;
+      };
+      await (fail ? assert.rejects(read(), /connection lost/) : read());
+      assert.ok((await cap.spent({ user: "a" })).user! >= (1000 * 20) / 1e6);
+      assert.equal(events[0]!.estimated, true);
+    }
+  });
+
+  it("refunds messages.stream when the request is refused, but not when it breaks later", async () => {
+    for (const connected of [false, true]) {
+      const cap = createSpendCap({ limits: { user: 10 }, pricing });
+      const emitter = new EventEmitter();
+      const stream: any = cap.wrap({ messages: { stream: (_params: any) => emitter } }, { user: "a" }).messages.stream({ model: "test", messages: [], max_tokens: 1000 });
+      const failed = new Promise((resolve) => stream.on("error", resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      if (connected) emitter.emit("connect");
+      emitter.emit("error", Object.assign(new Error("overloaded"), { status: 529 }));
+      await failed;
+      const { user } = await cap.spent({ user: "a" });
+      assert.equal(user! > 0.01, connected);
+    }
+  });
+
   it("keeps the hold on a stream nobody reads", async () => {
     const cap = createSpendCap({ limits: { user: 10 }, pricing });
     await cap.wrap(new FakeAnthropic(), { user: "a" }).messages.create({ model: "test", messages: [], stream: true, max_tokens: 1000 });
@@ -181,6 +217,31 @@ describe("the cap", () => {
     });
     assert.equal(fake.calls.length, 0);
     near((await cap.spent({ user: "a" })).user, 0);
+  });
+
+  it("counts every requested choice in the estimate", async () => {
+    const cap = createSpendCap({ limits: { user: 0.1 }, pricing });
+    const fake = new FakeOpenAI();
+    await assert.rejects(cap.wrap(fake, { user: "a" }).chat.completions.create({ model: "test", messages: [], max_tokens: 1000, n: 10 }), BudgetExceededError);
+    assert.equal(fake.calls.length, 0);
+    await assert.rejects(cap.wrap(fakeGemini, { user: "a" }).models.generateContent({ model: "test", contents: "hi", config: { candidateCount: 8 } }), BudgetExceededError);
+  });
+
+  it("never lets NaN switch a limit off", async () => {
+    assert.throws(() => createSpendCap({ limits: { day: Number("5 USD") } }), /day limit must be a number/);
+    const cap = createSpendCap({ limits: { user: 1 }, pricing });
+    await assert.rejects(cap.reserve({ model: "test", inputTokens: NaN }, { user: "a" }), /isn't a number/);
+    const hold = await cap.reserve({ model: "test", inputTokens: 1000, maxOutputTokens: 1000 }, { user: "a" });
+    await hold.commit({ input: 100, output: undefined as unknown as number });
+    near((await cap.spent({ user: "a" })).user, 0.03);
+  });
+
+  it("takes back a partial hold when the store fails", async () => {
+    const store = memoryStore();
+    const flaky = { get: store.get, add: (key: string, delta: number, ttl?: number) => (key.startsWith("user:") ? Promise.reject(new Error("store down")) : store.add(key, delta, ttl)) };
+    const cap = createSpendCap({ limits: { run: 1, user: 1 }, pricing, store: flaky });
+    await assert.rejects(cap.reserve({ model: "test", inputTokens: 1000 }, { user: "a", run: "r" }), /store down/);
+    near((await cap.spent({ user: "a", run: "r" })).run, 0);
   });
 
   it("counts the prompt in the estimate", async () => {
@@ -291,6 +352,17 @@ describe("the wrapped client", () => {
     const cap = createSpendCap({ limits: { user: 1 }, pricing });
     assert.throws(() => cap.wrap(new FakeOpenAI(), { user: "a" }).chat.completions.stream(), /can't track chat\.completions\.stream/);
     assert.throws(() => cap.wrap(new FakeAnthropic(), { user: "a" }).beta.messages.toolRunner(), /can't track/);
+  });
+
+  it("covers clients made with withOptions", async () => {
+    const cap = createSpendCap({ limits: { user: 0.01 }, pricing });
+    class Client extends FakeOpenAI {
+      withOptions(_options: object) {
+        return new Client();
+      }
+    }
+    const client = cap.wrap(new Client(), { user: "a" }).withOptions({ timeout: 1 }).withOptions({});
+    await assert.rejects(client.chat.completions.create({ model: "test", messages: [], max_tokens: 1000 }), BudgetExceededError);
   });
 
   it("covers parse too", async () => {

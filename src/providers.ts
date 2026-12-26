@@ -5,6 +5,8 @@ type Params = Record<string, any>;
 export interface Adapter {
   provider: "openai" | "anthropic" | "gemini";
   maxOutput(params: Params): number | undefined;
+  /** How many answers the request asks for. Default 1. */
+  choices?(params: Params): number | undefined;
   /** Usage in a finished response. */
   usage(response: any): Partial<Usage> | undefined;
   /** Usage in one stream event. Later events overwrite earlier ones field by field. */
@@ -49,6 +51,7 @@ function geminiUsage(usage: any): Partial<Usage> | undefined {
 const openaiChat: Adapter = {
   provider: "openai",
   maxOutput: (params) => params.max_completion_tokens ?? params.max_tokens,
+  choices: (params) => params.n,
   usage: (response) => openaiUsage(response?.usage),
   event: (event) => openaiUsage(event?.usage),
   // Without this, a chat stream never reports usage.
@@ -72,6 +75,7 @@ const anthropic: Adapter = {
 const gemini: Adapter = {
   provider: "gemini",
   maxOutput: (params) => params.config?.maxOutputTokens,
+  choices: (params) => params.config?.candidateCount,
   usage: (response) => geminiUsage(response?.usageMetadata),
   event: (event) => geminiUsage(event?.usageMetadata),
 };
