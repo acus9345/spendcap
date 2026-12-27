@@ -1,6 +1,6 @@
 {
   "name": "spendcap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Hard spend caps for OpenAI, Anthropic and Gemini clients. Wraps the SDK client, checks an estimate before each call, reads real token usage from each response, and refuses calls once a run, user or daily budget is used up.",
   "keywords": [
     "llm",
